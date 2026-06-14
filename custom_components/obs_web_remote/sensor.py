@@ -10,7 +10,12 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfInformation, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfInformation,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -22,7 +27,7 @@ from .entity import ObsEntity
 class ObsSensorDescription(SensorEntityDescription):
     """Sensor description with a value extractor."""
 
-    value_fn: Callable[[dict], float | int | None]
+    value_fn: Callable[[dict], float | int | str | None]
 
 
 SENSORS: tuple[ObsSensorDescription, ...] = (
@@ -74,6 +79,12 @@ SENSORS: tuple[ObsSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         value_fn=lambda d: d["system"].get("ram_used_mb"),
+    ),
+    ObsSensorDescription(
+        key="plugin_version",
+        translation_key="plugin_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d["status"].get("version"),
     ),
 )
 

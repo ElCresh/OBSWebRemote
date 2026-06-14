@@ -51,6 +51,24 @@ class ObsApiClient:
     async def get_system(self) -> dict:
         return await self._get_json("/system")
 
+    async def check_auth(self) -> bool:
+        """True if the token is accepted, False on 401/403, ObsApiError on network."""
+        headers = {"X-Auth-Token": self._token} if self._token else {}
+        try:
+            async with self._session.get(
+                f"{self._base}/auth/check", headers=headers
+            ) as resp:
+                if resp.status in (401, 403):
+                    return False
+                resp.raise_for_status()
+                return True
+        except aiohttp.ClientResponseError as err:
+            if err.status in (401, 403):
+                return False
+            raise ObsApiError(f"auth check failed: {err}") from err
+        except aiohttp.ClientError as err:
+            raise ObsApiError(f"auth check failed: {err}") from err
+
     async def start_stream(self) -> None:
         await self._post("/start")
 

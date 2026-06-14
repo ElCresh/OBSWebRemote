@@ -41,3 +41,22 @@ async def test_replay_endpoints(hass, aioclient_mock):
     assert any(p.endswith("/replay/start") for p in paths)
     assert any(p.endswith("/replay/stop") for p in paths)
     assert any(p.endswith("/replay/save") for p in paths)
+
+
+async def test_check_auth_true(hass, aioclient_mock):
+    aioclient_mock.get("http://h:5002/auth/check", json={"ok": True})
+    client = ObsApiClient(async_get_clientsession(hass), "h", 5002, "tok")
+    assert await client.check_auth() is True
+
+
+async def test_check_auth_false_on_403(hass, aioclient_mock):
+    aioclient_mock.get("http://h:5002/auth/check", status=403)
+    client = ObsApiClient(async_get_clientsession(hass), "h", 5002, "bad")
+    assert await client.check_auth() is False
+
+
+async def test_check_auth_raises_on_network(hass, aioclient_mock):
+    aioclient_mock.get("http://h:5002/auth/check", exc=aiohttp.ClientError())
+    client = ObsApiClient(async_get_clientsession(hass), "h", 5002, "tok")
+    with pytest.raises(ObsApiError):
+        await client.check_auth()

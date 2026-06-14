@@ -8,10 +8,18 @@
           "port": "Porta",
           "token": "Token"
         }
+      },
+      "reconfigure": {
+        "title": "OBS WebRemote",
+        "description": "Aggiorna il token usato per autenticarti con OBS WebRemote.",
+        "data": {
+          "token": "Token"
+        }
       }
     },
     "error": {
       "cannot_connect": "Impossibile connettersi a OBS",
+      "invalid_auth": "Token non valido",
       "plugin_outdated": "Il plugin OBS WebRemote è troppo vecchio per questa integrazione. Aggiorna il plugin in OBS a una versione più recente, poi riprova."
     },
     "abort": {
@@ -45,7 +53,8 @@
       "cpu": {"name": "Uso CPU"},
       "gpu": {"name": "Uso GPU"},
       "ram": {"name": "Uso RAM"},
-      "ram_used": {"name": "RAM usata"}
+      "ram_used": {"name": "RAM usata"},
+      "plugin_version": {"name": "Versione plugin"}
     },
     "binary_sensor": {
       "studio_mode": {"name": "Studio mode"}

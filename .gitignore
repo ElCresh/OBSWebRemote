@@ -20,7 +20,6 @@
 !/custom_components
 !/assets
 !/tests
-!/docs
 !hacs.json
 !pack.ps1
 !pytest.ini

@@ -30,6 +30,24 @@ class ObsConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    async def _validate(self, host, port, token) -> str | None:
+        """Return an error key, or None if host/port/token are all valid."""
+        client = ObsApiClient(
+            async_get_clientsession(self.hass), host, port, token
+        )
+        try:
+            status = await client.get_status()
+        except ObsApiError:
+            return "cannot_connect"
+        if not plugin_version_ok(status.get("version")):
+            return "plugin_outdated"
+        try:
+            if not await client.check_auth():
+                return "invalid_auth"
+        except ObsApiError:
+            return "cannot_connect"
+        return None
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -40,23 +58,13 @@ class ObsConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{host}:{port}")
             self._abort_if_unique_id_configured()
 
-            client = ObsApiClient(
-                async_get_clientsession(self.hass),
-                host,
-                port,
-                user_input.get(CONF_TOKEN, ""),
-            )
-            try:
-                status = await client.get_status()
-            except ObsApiError:
-                errors["base"] = "cannot_connect"
+            error = await self._validate(host, port, user_input.get(CONF_TOKEN, ""))
+            if error:
+                errors["base"] = error
             else:
-                if not plugin_version_ok(status.get("version")):
-                    errors["base"] = "plugin_outdated"
-                else:
-                    return self.async_create_entry(
-                        title=f"OBS WebRemote ({host})", data=user_input
-                    )
+                return self.async_create_entry(
+                    title=f"OBS WebRemote ({host})", data=user_input
+                )
 
         schema = vol.Schema(
             {
@@ -67,6 +75,31 @@ class ObsConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="user", data_schema=schema, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await self._validate(
+                entry.data[CONF_HOST],
+                entry.data[CONF_PORT],
+                user_input[CONF_TOKEN],
+            )
+            if error:
+                errors["base"] = error
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_TOKEN: user_input[CONF_TOKEN]}
+                )
+
+        schema = vol.Schema(
+            {vol.Required(CONF_TOKEN, default=entry.data.get(CONF_TOKEN, "")): str}
+        )
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=schema, errors=errors
         )
 
     @staticmethod

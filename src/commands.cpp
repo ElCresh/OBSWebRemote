@@ -295,6 +295,13 @@ static void h_replay_save(const httplib::Request &, httplib::Response &res)
 	res.set_content("OK", "text/plain");
 }
 
+// Endpoint protetto "no-op": raggiunto solo se l'auth wrapper ha validato il
+// token. Serve a HA per verificare il token in fase di aggiunta/riconfigura.
+static void h_auth_check(const httplib::Request &, httplib::Response &res)
+{
+	res.set_content("{\"ok\":true}", "application/json");
+}
+
 static void h_watchdog_on(const httplib::Request &, httplib::Response &res)
 {
 	obs_queue_task(OBS_TASK_UI, do_watchdog_on, nullptr, false);
@@ -588,6 +595,8 @@ const Route kRoutes[] = {
 	 "Elenco scene e scena corrente in JSON", ""},
 	{Method::GET, "system", h_system, true,
 	 "Uso risorse del PC: CPU/RAM/GPU in JSON", ""},
+	{Method::GET, "auth/check", h_auth_check, false,
+	 "Verifica il token: 200 se valido, 403 altrimenti", ""},
 	{Method::GET, "help", h_help, true,
 	 "Elenco comandi in JSON (auto-generato da questa tabella)", ""},
 	{Method::GET, "", h_dashboard, true,

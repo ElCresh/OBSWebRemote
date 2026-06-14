@@ -14,7 +14,7 @@ STATUS = {
     "current_scene": "A",
     "stream_duration_sec": 0,
     "record_duration_sec": 0,
-    "version": "0.10.0",
+    "version": "0.11.0",
 }
 SCENES = {"scenes": [{"name": "A"}, {"name": "B"}], "current_scene": "A"}
 SYSTEM = {

@@ -26,3 +26,12 @@ async def test_duration_sensor(hass, aioclient_mock):
         "sensor", DOMAIN, f"{entry.entry_id}_stream_duration"
     )
     assert hass.states.get(dur_id).state == "0"
+
+
+async def test_plugin_version_sensor(hass, aioclient_mock):
+    entry = await setup_obs(hass, aioclient_mock)
+    ent_reg = er.async_get(hass)
+    pv_id = ent_reg.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_plugin_version"
+    )
+    assert hass.states.get(pv_id).state == "0.11.0"

@@ -17,7 +17,7 @@ def _client(hass):
 
 async def test_merges_three_endpoints(hass, aioclient_mock):
     aioclient_mock.get(
-        "http://h:5002/status", json={"streaming": True, "version": "0.10.0"}
+        "http://h:5002/status", json={"streaming": True, "version": "0.11.0"}
     )
     aioclient_mock.get(
         "http://h:5002/scenes",
@@ -46,7 +46,7 @@ async def test_update_failed_when_status_down(hass, aioclient_mock):
 async def test_system_failure_is_tolerated(hass, aioclient_mock):
     # An old plugin without /system must NOT take every entity unavailable.
     aioclient_mock.get(
-        "http://h:5002/status", json={"streaming": False, "version": "0.10.0"}
+        "http://h:5002/status", json={"streaming": False, "version": "0.11.0"}
     )
     aioclient_mock.get("http://h:5002/scenes", json={"scenes": []})
     aioclient_mock.get("http://h:5002/system", exc=aiohttp.ClientError())
@@ -59,8 +59,9 @@ async def test_system_failure_is_tolerated(hass, aioclient_mock):
 
 
 def test_plugin_version_ok():
-    assert plugin_version_ok("0.10.0") is True
-    assert plugin_version_ok("0.11.3") is True
+    assert plugin_version_ok("0.11.0") is True
+    assert plugin_version_ok("0.12.3") is True
+    assert plugin_version_ok("0.10.0") is False
     assert plugin_version_ok("0.1.0") is False
     assert plugin_version_ok(None) is False
     assert plugin_version_ok("garbage") is False

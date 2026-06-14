@@ -1,0 +1,60 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OBS WebRemote",
+        "data": {
+          "host": "Host",
+          "port": "Porta",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossibile connettersi a OBS",
+      "plugin_outdated": "Il plugin OBS WebRemote è troppo vecchio per questa integrazione. Aggiorna il plugin in OBS a una versione più recente, poi riprova."
+    },
+    "abort": {
+      "already_configured": "Questa istanza OBS è già configurata"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Intervallo di polling (secondi)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "streaming": {"name": "Streaming"},
+      "recording": {"name": "Registrazione"},
+      "replay_buffer": {"name": "Replay buffer"}
+    },
+    "select": {
+      "scene": {"name": "Scena"}
+    },
+    "button": {
+      "replay_save": {"name": "Salva replay"}
+    },
+    "sensor": {
+      "stream_duration": {"name": "Durata streaming"},
+      "record_duration": {"name": "Durata registrazione"},
+      "cpu": {"name": "Uso CPU"},
+      "gpu": {"name": "Uso GPU"},
+      "ram": {"name": "Uso RAM"},
+      "ram_used": {"name": "RAM usata"}
+    },
+    "binary_sensor": {
+      "studio_mode": {"name": "Studio mode"}
+    }
+  },
+  "issues": {
+    "plugin_outdated": {
+      "title": "Plugin OBS WebRemote obsoleto",
+      "description": "Il plugin OBS riporta la versione {version}, ma questa integrazione richiede la {min_version} o più recente. Aggiorna il plugin OBS WebRemote in OBS per ripristinare tutte le funzionalità."
+    }
+  }
+}

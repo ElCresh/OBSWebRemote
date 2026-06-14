@@ -16,6 +16,22 @@
 !LICENSE
 !README.md
 
+# OBS WebRemote: Home Assistant integration, web assets, tests, docs
+!/custom_components
+!/assets
+!/tests
+!/docs
+!hacs.json
+!pack.ps1
+!pytest.ini
+
+# ...but never Python caches / local venvs anywhere
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.venv-linux/
+
 # Exclude lock files
 *.lock.json
 

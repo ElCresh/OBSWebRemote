@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBS WebRemote — Stato</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'><rect width='256' height='256' rx='56' fill='%2314161a'/><circle cx='128' cy='128' r='20' fill='%233a8dff'/><g fill='none' stroke='%233a8dff' stroke-width='16' stroke-linecap='round'><path d='M88 168 a56 56 0 0 1 0 -80'/><path d='M168 88 a56 56 0 0 1 0 80'/></g></svg>">
+<style>
+  :root {
+    --bg: #14161a;
+    --card: #1d2026;
+    --line: #2b2f37;
+    --txt: #e7e9ee;
+    --muted: #8b909b;
+    --on: #2ecc71;
+    --on-bg: #143a25;
+    --off: #5a606c;
+    --off-bg: #23262d;
+    --accent: #3a8dff;
+    --warn: #e67e22;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--txt);
+    font: 15px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    padding: 1.5rem;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: .6rem; }
+  .brand svg { display: block; }
+  h1 { font-size: 1.2rem; margin: 0; font-weight: 600; }
+  nav { font-size: .9rem; }
+  nav a { color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--txt); }
+  nav a.active { color: var(--accent); font-weight: 600; }
+  #conn { font-size: .85rem; color: var(--muted); }
+  #conn.ok b { color: var(--on); }
+  #conn.err b { color: var(--warn); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: .75rem;
+    margin-bottom: 1.25rem;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: .9rem 1rem;
+  }
+  .card .label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+  .row { display: flex; align-items: center; gap: .6rem; margin-top: .5rem; }
+  .badge {
+    font-weight: 700;
+    font-size: .8rem;
+    padding: .2rem .55rem;
+    border-radius: 999px;
+    background: var(--off-bg);
+    color: var(--off);
+    border: 1px solid var(--line);
+  }
+  .badge.on { background: var(--on-bg); color: var(--on); border-color: #225c38; }
+  .dur { font-variant-numeric: tabular-nums; color: var(--txt); font-size: .95rem; }
+  .metric { font-variant-numeric: tabular-nums; color: var(--txt); font-size: 1.25rem; font-weight: 600; }
+  h2 { font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 1.25rem 0 .6rem; }
+  .scene-current {
+    background: var(--card);
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: .9rem 1rem;
+    margin-bottom: 1.25rem;
+  }
+  .scene-current .name { font-size: 1.35rem; font-weight: 700; margin-top: .35rem; word-break: break-word; }
+  ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .35rem; }
+  li {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: .55rem .8rem;
+    word-break: break-word;
+  }
+  li.active { border-color: var(--accent); color: #fff; }
+  li.active::before { content: "▶ "; color: var(--accent); }
+  .stale { opacity: .5; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true">
+        <rect width="256" height="256" rx="56" fill="#1d2026"/>
+        <circle cx="128" cy="128" r="20" fill="#3a8dff"/>
+        <g fill="none" stroke="#3a8dff" stroke-width="16" stroke-linecap="round">
+          <path d="M88 168 a56 56 0 0 1 0 -80"/>
+          <path d="M168 88 a56 56 0 0 1 0 80"/>
+        </g>
+      </svg>
+      <h1>OBS WebRemote</h1>
+    </div>
+    <nav><a href="/" class="active">Dashboard</a> · <a href="/help.html">Help</a></nav>
+    <span id="conn"></span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Streaming</div>
+      <div class="row"><span id="b-stream" class="badge">OFF</span><span id="d-stream" class="dur"></span></div>
+    </div>
+    <div class="card">
+      <div class="label">Recording</div>
+      <div class="row"><span id="b-record" class="badge">OFF</span><span id="d-record" class="dur"></span></div>
+    </div>
+    <div class="card">
+      <div class="label">Replay buffer</div>
+      <div class="row"><span id="b-replay" class="badge">OFF</span></div>
+    </div>
+    <div class="card">
+      <div class="label">Studio mode</div>
+      <div class="row"><span id="b-studio" class="badge">OFF</span></div>
+    </div>
+  </div>
+
+  <h2>Sistema (PC)</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="label">CPU</div>
+      <div class="row"><span id="m-cpu" class="metric">—</span></div>
+    </div>
+    <div class="card">
+      <div class="label">GPU</div>
+      <div class="row"><span id="m-gpu" class="metric">—</span></div>
+    </div>
+    <div class="card">
+      <div class="label">RAM</div>
+      <div class="row"><span id="m-ram" class="metric">—</span></div>
+    </div>
+    <div class="card">
+      <div class="label">RAM usata</div>
+      <div class="row"><span id="m-ramused" class="metric">—</span></div>
+    </div>
+  </div>
+
+  <div class="scene-current">
+    <div class="label">Scena corrente</div>
+    <div id="cur-scene" class="name">—</div>
+  </div>
+
+  <h2>Scene</h2>
+  <ul id="scene-list"></ul>
+
+<script>
+(function () {
+  "use strict";
+
+  var POLL_MS = 2000;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    if (h > 0) return h + ":" + pad(m) + ":" + pad(s);
+    return pad(m) + ":" + pad(s);
+  }
+
+  function fmtPct(v) {
+    return (v === null || v === undefined) ? "—" : Number(v).toFixed(2) + " %";
+  }
+
+  function setBadge(el, on) {
+    el.textContent = on ? "ON" : "OFF";
+    el.classList.toggle("on", !!on);
+  }
+
+  function setConn(ok, msg) {
+    var c = $("conn");
+    c.className = ok ? "ok" : "err";
+    c.innerHTML = ok ? "stato: <b>connesso</b>" : "stato: <b>" + msg + "</b>";
+    document.body.classList.toggle("stale", !ok);
+  }
+
+  function renderStatus(st) {
+    setBadge($("b-stream"), st.streaming);
+    setBadge($("b-record"), st.recording);
+    setBadge($("b-replay"), st.replay_buffer_active);
+    setBadge($("b-studio"), st.studio_mode);
+
+    // Durata mostrata SOLO se il rispettivo output e' attivo.
+    $("d-stream").textContent = st.streaming ? fmtDur(st.stream_duration_sec) : "";
+    $("d-record").textContent = st.recording ? fmtDur(st.record_duration_sec) : "";
+
+    $("cur-scene").textContent = st.current_scene || "—";
+  }
+
+  function renderSystem(sys) {
+    sys = sys || {};
+    $("m-cpu").textContent = fmtPct(sys.cpu_percent);
+    $("m-gpu").textContent = (sys.gpu_available === false) ? "n/d" : fmtPct(sys.gpu_percent);
+    $("m-ram").textContent = fmtPct(sys.ram_percent);
+    if (sys.ram_used_mb === null || sys.ram_used_mb === undefined) {
+      $("m-ramused").textContent = "—";
+    } else {
+      $("m-ramused").textContent = Math.round(sys.ram_used_mb) + " MB";
+    }
+  }
+
+  function renderScenes(data) {
+    var current = data.current_scene || "";
+    var list = $("scene-list");
+    var scenes = Array.isArray(data.scenes) ? data.scenes : [];
+
+    // Ricostruisce la lista solo se cambia (evita flicker/reflow inutile).
+    var sig = scenes.map(function (s) { return s.name; }).join("") + "|" + current;
+    if (list.dataset.sig === sig) return;
+    list.dataset.sig = sig;
+
+    list.innerHTML = "";
+    scenes.forEach(function (s) {
+      var li = document.createElement("li");
+      li.textContent = s.name;
+      if (s.name === current) li.className = "active";
+      list.appendChild(li);
+    });
+  }
+
+  function getJSON(path) {
+    return fetch(path, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  function tick() {
+    Promise.all([getJSON("status"), getJSON("scenes"), getJSON("system")])
+      .then(function (res) {
+        renderStatus(res[0]);
+        renderScenes(res[1]);
+        renderSystem(res[2]);
+        setConn(true);
+      })
+      .catch(function () {
+        // OBS chiuso o rete giu': non rompere la pagina, ritenta al prossimo tick.
+        setConn(false, "non raggiungibile");
+      });
+  }
+
+  tick();
+  setInterval(tick, POLL_MS);
+})();
+</script>
+</body>
+</html>

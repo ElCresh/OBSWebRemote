@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBS WebRemote — Help API</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'><rect width='256' height='256' rx='56' fill='%2314161a'/><circle cx='128' cy='128' r='20' fill='%233a8dff'/><g fill='none' stroke='%233a8dff' stroke-width='16' stroke-linecap='round'><path d='M88 168 a56 56 0 0 1 0 -80'/><path d='M168 88 a56 56 0 0 1 0 80'/></g></svg>">
+<style>
+  :root {
+    --bg: #14161a;
+    --card: #1d2026;
+    --line: #2b2f37;
+    --txt: #e7e9ee;
+    --muted: #8b909b;
+    --open: #2ecc71;
+    --open-bg: #143a25;
+    --tok: #e67e22;
+    --tok-bg: #3a2a14;
+    --accent: #3a8dff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--txt);
+    font: 15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    padding: 1.5rem;
+  }
+  header {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+  }
+  h1 { font-size: 1.2rem; margin: 0; font-weight: 600; }
+  nav { font-size: .9rem; }
+  nav a { color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--txt); }
+  nav a.active { color: var(--accent); font-weight: 600; }
+  .note {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: .9rem 1rem;
+    margin-bottom: 1.25rem;
+    color: var(--muted);
+    font-size: .92rem;
+  }
+  .note b { color: var(--txt); }
+  .note code {
+    background: #0f1115;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: .05rem .35rem;
+    color: var(--txt);
+  }
+  #err { color: var(--tok); margin-bottom: 1rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td {
+    text-align: left;
+    padding: .55rem .7rem;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  th { color: var(--muted); text-transform: uppercase; font-size: .75rem; letter-spacing: .04em; }
+  td.method { font-weight: 700; white-space: nowrap; }
+  td.path code, td.params code {
+    background: #0f1115;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: .05rem .35rem;
+    word-break: break-word;
+  }
+  .badge {
+    font-weight: 700;
+    font-size: .75rem;
+    padding: .15rem .5rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .badge.open { background: var(--open-bg); color: var(--open); border: 1px solid #225c38; }
+  .badge.tok  { background: var(--tok-bg);  color: var(--tok);  border: 1px solid #6b481f; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <h1>OBS WebRemote — Help API</h1>
+    <nav><a href="/">Dashboard</a> · <a href="/help.html" class="active">Help</a></nav>
+  </header>
+
+  <div class="note">
+    Elenco <b>auto-generato</b> dei comandi HTTP del plugin. I comandi marcati
+    <span class="badge tok">token</span> richiedono autenticazione; quelli
+    <span class="badge open">aperto</span> sono di sola lettura e non la richiedono.
+    <br>
+    Il token si passa via header <b><code>X-Auth-Token: &lt;token&gt;</code></b>
+    (metodo preferito) oppure nel path come <code>/&lt;token&gt;/&lt;comando&gt;</code>
+    (legacy). Il <b>valore</b> del token non è mostrato qui: lo trovi in OBS sotto
+    <i>Tools → HTTP Control Settings</i>.
+  </div>
+
+  <div id="err"></div>
+
+  <table>
+    <thead>
+      <tr><th>Metodo</th><th>Path</th><th>Auth</th><th>Descrizione</th><th>Parametri</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+<script>
+(function () {
+  "use strict";
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function codeCell(td, text) {
+    if (text) {
+      var c = document.createElement("code");
+      c.textContent = text;
+      td.appendChild(c);
+    } else {
+      td.className += " muted";
+      td.textContent = "—";
+    }
+    return td;
+  }
+
+  function render(commands) {
+    var rows = document.getElementById("rows");
+    rows.innerHTML = "";
+    commands.forEach(function (c) {
+      var tr = document.createElement("tr");
+
+      tr.appendChild(el("td", "method", c.method));
+
+      var pathTd = el("td", "path");
+      codeCell(pathTd, c.path);
+      tr.appendChild(pathTd);
+
+      var authTd = el("td");
+      var b = el("span", "badge " + (c.auth_required ? "tok" : "open"),
+                 c.auth_required ? "token" : "aperto");
+      authTd.appendChild(b);
+      tr.appendChild(authTd);
+
+      tr.appendChild(el("td", null, c.description || ""));
+
+      var paramsTd = el("td", "params");
+      codeCell(paramsTd, c.params || "");
+      tr.appendChild(paramsTd);
+
+      rows.appendChild(tr);
+    });
+  }
+
+  // fetch relativo: servito da /help.html -> risolve a /help
+  fetch("help", { cache: "no-store" })
+    .then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    })
+    .then(function (data) {
+      render(Array.isArray(data.commands) ? data.commands : []);
+    })
+    .catch(function () {
+      document.getElementById("err").textContent =
+        "Impossibile caricare /help (OBS non raggiungibile?).";
+    });
+})();
+</script>
+</body>
+</html>

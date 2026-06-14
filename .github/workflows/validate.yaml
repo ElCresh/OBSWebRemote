@@ -17,6 +17,8 @@ jobs:
         uses: hacs/action@main
         with:
           category: integration
+          # icon non ancora nel repo "brands" di HA: lo aggiungeremo dopo.
+          ignore: brands
 
   hassfest:
     name: Hassfest

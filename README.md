@@ -6,6 +6,21 @@ buffer, lettura dello stato, metriche del PC (CPU/GPU/RAM), lista/cambio scene.
 Porta, token ed eventuale password della web UI sono configurabili da
 **Tools → OBS WebRemote Settings**.
 
+## Installazione
+
+Richiede **OBS Studio 33 o successivo** (con OBS 32 e precedenti usa la 0.11.1).
+Su Windows scompatta lo zip in `C:\ProgramData\obs-studio\plugins\`, ottenendo la
+struttura introdotta da OBS 33:
+
+```
+obs-web-remote\obs-web-remote.dll
+obs-web-remote\data\...
+```
+
+Se aggiorni da una versione precedente, chiudi OBS e cancella la vecchia cartella
+`obs-web-remote\bin`: OBS 33 la considera "Legacy" e non serve più. Porta, token e
+altre impostazioni restano invariati.
+
 ## Autenticazione
 
 I **comandi che cambiano stato** (start/stop, record/*, replay/*, scene setter)
@@ -271,13 +286,13 @@ The plugin template is meant to be used as a starting point for OBS Studio plugi
 
 | Platform  | Tool   |
 |-----------|--------|
-| Windows   | Visual Studio 17 2022 |
-| macOS     | XCode 16.0 |
+| Windows   | Visual Studio 18 2026 |
+| macOS     | XCode 26.5 |
 | Windows, macOS  | CMake 3.30.5 |
-| Ubuntu 24.04 | CMake 3.28.3 |
-| Ubuntu 24.04 | `ninja-build` |
-| Ubuntu 24.04 | `pkg-config`
-| Ubuntu 24.04 | `build-essential` |
+| Ubuntu 26.04 | CMake 3.28.3 |
+| Ubuntu 26.04 | `ninja-build` |
+| Ubuntu 26.04 | `pkg-config`
+| Ubuntu 26.04 | `build-essential` |
 
 ## Quick Start
 

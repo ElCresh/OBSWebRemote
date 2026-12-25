@@ -38,11 +38,41 @@ if (( ! (${skips[(Ie)all]} + ${skips[(Ie)deps]}) )) {
   sudo add-apt-repository --yes ppa:obsproject/obs-studio
   sudo apt update
 
+  # Ubuntu's own obs-studio package has no headers or CMake files: the PPA build is needed.
+  # On amd64v3 systems (Ubuntu 26.04 runners) apt only reads the PPA's empty amd64v3 index and
+  # silently falls back to Ubuntu's package, so fetch the PPA build from its amd64 index instead.
+  local obs_package='obs-studio'
+  if ! apt-cache policy obs-studio | grep -q 'obsproject/obs-studio'; then
+    local ppa_url='https://ppa.launchpadcontent.net/obsproject/obs-studio/ubuntu'
+    local codename="$(. /etc/os-release && print -r -- ${VERSION_CODENAME})"
+    local deb_arch='amd64'
+    if [[ ${target##*-} == aarch64 ]] deb_arch='arm64'
+
+    local deb_path deb_hash
+    read -r deb_path deb_hash <<< "$(curl -fsSL "${ppa_url}/dists/${codename}/main/binary-${deb_arch}/Packages.gz" \
+      | gunzip \
+      | awk '/^Package: /{p=$2} p=="obs-studio" && /^Filename: /{f=$2} p=="obs-studio" && /^SHA256: /{h=$2} END{print f, h}')"
+
+    if [[ -z ${deb_path} || -z ${deb_hash} ]] {
+      log_error "obs-studio not found in the OBS PPA for ${codename}/${deb_arch}."
+      return 2
+    }
+
+    obs_package="$(mktemp -d)/obs-studio.deb"
+    log_info "Downloading ${deb_path:t} from the OBS PPA..."
+    curl -fsSL -o ${obs_package} "${ppa_url}/${deb_path}"
+
+    if ! print -r -- "${deb_hash}  ${obs_package}" | sha256sum --check --status; then
+      log_error "Checksum mismatch for ${deb_path:t}."
+      return 2
+    fi
+  fi
+
   sudo apt-get install ${apt_args} \
     build-essential \
     libgles2-mesa-dev \
     libsimde-dev \
-    obs-studio
+    ${obs_package}
 
   local -a _qt_packages=()
 

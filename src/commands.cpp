@@ -543,10 +543,10 @@ namespace {
 
 using HandlerFn = void (*)(const httplib::Request &, httplib::Response &);
 
-enum class Method { GET, POST };
+enum class HttpMethod { GET, POST };
 
 struct Route {
-	Method      method;
+	HttpMethod  method;
 	const char *action;      // suffisso dopo il token opzionale ("" = root /)
 	HandlerFn   fn;
 	bool        open;        // true = lettura aperta, nessun token richiesto
@@ -568,40 +568,40 @@ struct Route {
 // dashboard/help li consumano senza token (opzione A, letture aperte sulla
 // LAN). I comandi che cambiano stato restano protetti.
 const Route kRoutes[] = {
-	{Method::POST, "record/start", h_record_start, false,
+	{HttpMethod::POST, "record/start", h_record_start, false,
 	 "Avvia la registrazione", ""},
-	{Method::POST, "record/stop", h_record_stop, false,
+	{HttpMethod::POST, "record/stop", h_record_stop, false,
 	 "Ferma la registrazione", ""},
-	{Method::POST, "watchdog/on", h_watchdog_on, false,
+	{HttpMethod::POST, "watchdog/on", h_watchdog_on, false,
 	 "Abilita il watchdog IP-camera (effetto immediato)", ""},
-	{Method::POST, "watchdog/off", h_watchdog_off, false,
+	{HttpMethod::POST, "watchdog/off", h_watchdog_off, false,
 	 "Disabilita il watchdog IP-camera (effetto immediato)", ""},
-	{Method::POST, "replay/start", h_replay_start, false,
+	{HttpMethod::POST, "replay/start", h_replay_start, false,
 	 "Avvia il replay buffer", ""},
-	{Method::POST, "replay/stop", h_replay_stop, false,
+	{HttpMethod::POST, "replay/stop", h_replay_stop, false,
 	 "Ferma il replay buffer", ""},
-	{Method::POST, "replay/save", h_replay_save, false,
+	{HttpMethod::POST, "replay/save", h_replay_save, false,
 	 "Salva la clip del replay buffer", ""},
-	{Method::POST, "start", h_stream_start, false,
+	{HttpMethod::POST, "start", h_stream_start, false,
 	 "Avvia lo streaming", ""},
-	{Method::POST, "stop", h_stream_stop, false,
+	{HttpMethod::POST, "stop", h_stream_stop, false,
 	 "Ferma lo streaming", ""},
-	{Method::POST, "scene", h_scene_set, false,
+	{HttpMethod::POST, "scene", h_scene_set, false,
 	 "Cambia la scena corrente (studio-mode aware)",
 	 "name (query, URL-encoded); mode (query, opzionale: auto|preview_only)"},
-	{Method::GET, "status", h_status, true,
+	{HttpMethod::GET, "status", h_status, true,
 	 "Stato corrente di OBS in JSON", ""},
-	{Method::GET, "scenes", h_scenes, true,
+	{HttpMethod::GET, "scenes", h_scenes, true,
 	 "Elenco scene e scena corrente in JSON", ""},
-	{Method::GET, "system", h_system, true,
+	{HttpMethod::GET, "system", h_system, true,
 	 "Uso risorse del PC: CPU/RAM/GPU in JSON", ""},
-	{Method::GET, "auth/check", h_auth_check, false,
+	{HttpMethod::GET, "auth/check", h_auth_check, false,
 	 "Verifica il token: 200 se valido, 403 altrimenti", ""},
-	{Method::GET, "help", h_help, true,
+	{HttpMethod::GET, "help", h_help, true,
 	 "Elenco comandi in JSON (auto-generato da questa tabella)", ""},
-	{Method::GET, "", h_dashboard, true,
+	{HttpMethod::GET, "", h_dashboard, true,
 	 "Dashboard di stato (HTML, sola lettura)", ""},
-	{Method::GET, "help.html", h_help_html, true,
+	{HttpMethod::GET, "help.html", h_help_html, true,
 	 "Pagina di help dei comandi (HTML, auto-generata)", ""},
 };
 
@@ -617,7 +617,7 @@ static void h_help(const httplib::Request &, httplib::Response &res)
 	for (const auto &r : kRoutes) {
 		obs_data_t *item = obs_data_create();
 		obs_data_set_string(item, "method",
-				    r.method == Method::GET ? "GET" : "POST");
+				    r.method == HttpMethod::GET ? "GET" : "POST");
 		std::string path = std::string("/") + r.action;
 		obs_data_set_string(item, "path", path.c_str());
 		obs_data_set_bool(item, "auth_required", !r.open);
@@ -717,7 +717,7 @@ void register_http_commands(httplib::Server &svr, std::string token,
 			// le altre letture (JSON) restano aperte.
 			const bool is_page =
 				std::string(r.action) == "help.html";
-			if (r.method == Method::GET)
+			if (r.method == HttpMethod::GET)
 				svr.Get(pattern,
 					is_page ? with_page_auth(fn)
 						: httplib::Server::Handler(fn));
@@ -742,7 +742,7 @@ void register_http_commands(httplib::Server &svr, std::string token,
 			fn(req, res);
 		};
 
-		if (r.method == Method::GET)
+		if (r.method == HttpMethod::GET)
 			svr.Get(pattern, wrapped);
 		else
 			svr.Post(pattern, wrapped);

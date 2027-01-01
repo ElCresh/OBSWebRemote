@@ -21,6 +21,7 @@
 !/assets
 !/tests
 !hacs.json
+!build-linux.sh
 !pack.ps1
 !pytest.ini
 

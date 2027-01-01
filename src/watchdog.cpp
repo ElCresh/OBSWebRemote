@@ -21,7 +21,7 @@
 #include <ws2tcpip.h>
 #else
 #include <sys/socket.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <netdb.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -234,6 +234,8 @@ static bool tcp_probe(const std::string &host, int port, int timeout_ms)
 		int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
 		if (s < 0)
 			continue;
+		// Non ereditato dai processi figli di OBS (es. obs-ffmpeg-mux).
+		fcntl(s, F_SETFD, FD_CLOEXEC);
 		int flags = fcntl(s, F_GETFL, 0);
 		fcntl(s, F_SETFL, flags | O_NONBLOCK);
 		int  r = connect(s, ai->ai_addr, ai->ai_addrlen);
@@ -242,6 +244,7 @@ static bool tcp_probe(const std::string &host, int port, int timeout_ms)
 		if (r == 0) {
 			ok = true;
 		} else if (wouldblock) {
+#ifdef _WIN32
 			fd_set wf, ef;
 			FD_ZERO(&wf);
 			FD_ZERO(&ef);
@@ -250,12 +253,15 @@ static bool tcp_probe(const std::string &host, int port, int timeout_ms)
 			struct timeval tv;
 			tv.tv_sec  = timeout_ms / 1000;
 			tv.tv_usec = (timeout_ms % 1000) * 1000;
-#ifdef _WIN32
-			int sel = select(0, nullptr, &wf, &ef, &tv);
+			int  sel      = select(0, nullptr, &wf, &ef, &tv);
+			bool writable = sel > 0 && FD_ISSET(s, &wf);
 #else
-			int sel = select(s + 1, nullptr, &wf, &ef, &tv);
+			// poll e non select: fd_set va fuori dai limiti con
+			// descrittori >= 1024, possibili dentro OBS.
+			struct pollfd pfd = {s, POLLOUT, 0};
+			bool writable = poll(&pfd, 1, timeout_ms) > 0;
 #endif
-			if (sel > 0 && FD_ISSET(s, &wf)) {
+			if (writable) {
 				int       err = 0;
 				socklen_t len = sizeof(err);
 				if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&err, &len) == 0)
@@ -454,6 +460,9 @@ static void worker_main()
 		auto *results = new std::vector<ProbeResult>();
 		results->reserve(hosts.size());
 		for (const HostPort &hp : hosts) {
+			// Chiusura di OBS: non sondare gli host rimanenti.
+			if (!g_running.load())
+				break;
 			ProbeResult pr;
 			pr.host      = hp.host;
 			pr.port      = hp.port;

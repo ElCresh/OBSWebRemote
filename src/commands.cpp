@@ -3,13 +3,16 @@
 // legacy), recording, status JSON, lista scene, setter scena studio-aware.
 //
 // Regole rispettate:
-//  - Endpoint che cambiano stato -> obs_queue_task(OBS_TASK_UI, ..., wait=false).
-//  - Endpoint di lettura -> obs_queue_task(OBS_TASK_UI, ..., wait=true): popola
-//    una struct sul thread UI, poi serializza sul thread HTTP.
+//  - Endpoint che cambiano stato -> ui_task_post(): accodati sul thread UI.
+//  - Endpoint di lettura -> ui_task_run_sync(): popola una struct sul thread UI,
+//    poi serializza sul thread HTTP. Mai obs_queue_task(wait=true): blocca la
+//    chiusura di OBS (vedi ui-task.hpp).
 //  - JSON costruito con obs_data_t (niente librerie esterne).
 //  - Mai loggare il token in chiaro.
 
 #include "commands.hpp"
+#include "system-metrics.hpp"
+#include "ui-task.hpp"
 #include "watchdog.hpp"
 
 #include <obs.h>
@@ -28,13 +31,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <pdh.h>
-#include <pdhmsg.h>
-#pragma comment(lib, "pdh.lib")
-#endif
-
 static const char *CONFIG_SECTION = "OBSWebRemote";
 
 // Definito (con linkage C) in plugin-support.c, generato dal build.
@@ -49,21 +45,62 @@ static bool                          g_record_running = false;
 static std::chrono::steady_clock::time_point g_stream_start{};
 static std::chrono::steady_clock::time_point g_record_start{};
 
+// Connessione della diretta in corso (da STREAMING_STARTING a STARTED/STOPPED).
+// In questa fase obs_frontend_streaming_active() e' ancora false, ma un secondo
+// start manda in crash OBS: partirebbero due connessioni sullo stesso output.
+// La scadenza serve solo se OBS fallisce l'avvio senza emettere STOPPED; e' piu'
+// lunga del timeout di connessione TCP di Linux (~130 s).
+static constexpr auto STREAM_CONNECT_MAX = std::chrono::seconds(150);
+static bool                                  g_stream_connecting = false;
+static std::chrono::steady_clock::time_point g_stream_connect_start{};
+
+// Arresto della registrazione in corso. OBS tratta un secondo stop come arresto
+// FORZATO e butta i fotogrammi ancora in coda: il file perde gli ultimi secondi,
+// o resta vuoto. Dopo la scadenza lo stop torna a essere inoltrato, cosi' una
+// registrazione bloccata si puo' ancora forzare.
+static constexpr auto RECORD_STOP_MAX = std::chrono::seconds(30);
+static bool                                  g_record_stopping = false;
+static std::chrono::steady_clock::time_point g_record_stop_start{};
+
+static bool record_stopping()
+{
+	return g_record_stopping &&
+	       std::chrono::steady_clock::now() - g_record_stop_start < RECORD_STOP_MAX;
+}
+
+static bool stream_connecting()
+{
+	return g_stream_connecting &&
+	       std::chrono::steady_clock::now() - g_stream_connect_start < STREAM_CONNECT_MAX;
+}
+
 void commands_on_frontend_event(int ev)
 {
 	switch (ev) {
+	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
+		g_stream_connect_start = std::chrono::steady_clock::now();
+		g_stream_connecting    = true;
+		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
+		g_stream_connecting = false;
 		g_stream_start   = std::chrono::steady_clock::now();
 		g_stream_running = true;
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
+		g_stream_connecting = false;
 		g_stream_running = false;
 		break;
+	case OBS_FRONTEND_EVENT_RECORDING_STOPPING:
+		g_record_stop_start = std::chrono::steady_clock::now();
+		g_record_stopping   = true;
+		break;
 	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
+		g_record_stopping = false;
 		g_record_start   = std::chrono::steady_clock::now();
 		g_record_running = true;
 		break;
 	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
+		g_record_stopping = false;
 		g_record_running = false;
 		break;
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
@@ -95,54 +132,63 @@ static long long elapsed_sec(bool running,
 // =====================================================================
 // Callback eseguite sul thread UI di OBS (sicuro chiamare l'API frontend).
 // =====================================================================
-static void do_stream_start(void *)
+static void do_stream_start()
 {
-	if (!obs_frontend_streaming_active())
-		obs_frontend_streaming_start();
+	if (obs_frontend_streaming_active())
+		return;
+	if (stream_connecting()) {
+		blog(LOG_INFO, "[web-remote] start ignorato: connessione gia' in corso");
+		return;
+	}
+	obs_frontend_streaming_start();
 }
 
-static void do_stream_stop(void *)
+static void do_stream_stop()
 {
 	if (obs_frontend_streaming_active())
 		obs_frontend_streaming_stop();
 }
 
-static void do_record_start(void *)
+static void do_record_start()
 {
 	if (!obs_frontend_recording_active())
 		obs_frontend_recording_start();
 }
 
-static void do_record_stop(void *)
+static void do_record_stop()
 {
-	if (obs_frontend_recording_active())
-		obs_frontend_recording_stop();
+	if (!obs_frontend_recording_active() || record_stopping())
+		return;
+	// Gia' da ora, senza aspettare l'evento STOPPING.
+	g_record_stop_start = std::chrono::steady_clock::now();
+	g_record_stopping   = true;
+	obs_frontend_recording_stop();
 }
 
-static void do_replay_start(void *)
+static void do_replay_start()
 {
 	if (!obs_frontend_replay_buffer_active())
 		obs_frontend_replay_buffer_start();
 }
 
-static void do_replay_stop(void *)
+static void do_replay_stop()
 {
 	if (obs_frontend_replay_buffer_active())
 		obs_frontend_replay_buffer_stop();
 }
 
-static void do_replay_save(void *)
+static void do_replay_save()
 {
 	if (obs_frontend_replay_buffer_active())
 		obs_frontend_replay_buffer_save();
 }
 
-static void do_watchdog_on(void *)
+static void do_watchdog_on()
 {
 	watchdog_set_enabled(true);
 }
 
-static void do_watchdog_off(void *)
+static void do_watchdog_off()
 {
 	watchdog_set_enabled(false);
 }
@@ -157,9 +203,8 @@ struct StatusResult {
 	long long   record_sec = 0;
 };
 
-static void fill_status(void *param)
+static void fill_status(StatusResult *r)
 {
-	auto *r          = static_cast<StatusResult *>(param);
 	r->streaming     = obs_frontend_streaming_active();
 	r->recording     = obs_frontend_recording_active();
 	r->replay_buffer = obs_frontend_replay_buffer_active();
@@ -182,10 +227,8 @@ struct ScenesResult {
 	std::string              current;
 };
 
-static void fill_scenes(void *param)
+static void fill_scenes(ScenesResult *r)
 {
-	auto *r = static_cast<ScenesResult *>(param);
-
 	struct obs_frontend_source_list list = {};
 	obs_frontend_get_scenes(&list);
 	for (size_t i = 0; i < list.sources.num; i++) {
@@ -209,12 +252,17 @@ struct SceneReq {
 	std::string mode; // "auto" | "preview_only"
 };
 
-static void do_set_scene(void *param)
+static std::string scene_switch_mode_from_config();
+
+static void do_set_scene(SceneReq req)
 {
-	std::unique_ptr<SceneReq> req(static_cast<SceneReq *>(param));
+	// Config letta qui, sul thread UI: la stringa restituita appartiene al
+	// config_t e il dialog la puo' modificare.
+	if (req.mode.empty())
+		req.mode = scene_switch_mode_from_config();
 
 	const bool    studio = obs_frontend_preview_program_mode_active();
-	obs_source_t *src    = obs_get_source_by_name(req->name.c_str());
+	obs_source_t *src    = obs_get_source_by_name(req.name.c_str());
 
 	if (src && obs_scene_from_source(src)) {
 		if (!studio) {
@@ -223,15 +271,15 @@ static void do_set_scene(void *param)
 			obs_frontend_set_current_preview_scene(src);
 			// "auto" (default) transiziona in program; "preview_only"
 			// lascia la scena solo in preview.
-			if (req->mode != "preview_only")
+			if (req.mode != "preview_only")
 				obs_frontend_preview_program_trigger_transition();
 		}
 		blog(LOG_INFO,
 		     "[web-remote] scene -> '%s' (studio=%d mode=%s)",
-		     req->name.c_str(), studio ? 1 : 0, req->mode.c_str());
+		     req.name.c_str(), studio ? 1 : 0, req.mode.c_str());
 	} else {
 		blog(LOG_WARNING, "[web-remote] scena non trovata: '%s'",
-		     req->name.c_str());
+		     req.name.c_str());
 	}
 
 	if (src)
@@ -255,43 +303,43 @@ static std::string scene_switch_mode_from_config()
 // =====================================================================
 static void h_stream_start(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_stream_start, nullptr, false);
+	ui_task_post(do_stream_start);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_stream_stop(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_stream_stop, nullptr, false);
+	ui_task_post(do_stream_stop);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_record_start(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_record_start, nullptr, false);
+	ui_task_post(do_record_start);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_record_stop(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_record_stop, nullptr, false);
+	ui_task_post(do_record_stop);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_replay_start(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_replay_start, nullptr, false);
+	ui_task_post(do_replay_start);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_replay_stop(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_replay_stop, nullptr, false);
+	ui_task_post(do_replay_stop);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_replay_save(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_replay_save, nullptr, false);
+	ui_task_post(do_replay_save);
 	res.set_content("OK", "text/plain");
 }
 
@@ -304,20 +352,31 @@ static void h_auth_check(const httplib::Request &, httplib::Response &res)
 
 static void h_watchdog_on(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_watchdog_on, nullptr, false);
+	ui_task_post(do_watchdog_on);
 	res.set_content("OK", "text/plain");
 }
 
 static void h_watchdog_off(const httplib::Request &, httplib::Response &res)
 {
-	obs_queue_task(OBS_TASK_UI, do_watchdog_off, nullptr, false);
+	ui_task_post(do_watchdog_off);
 	res.set_content("OK", "text/plain");
+}
+
+// Solo mentre OBS si chiude o il server si riavvia dal dialog.
+static void reply_shutting_down(httplib::Response &res)
+{
+	res.status = 503;
+	res.set_content("shutting down", "text/plain");
 }
 
 static void h_status(const httplib::Request &, httplib::Response &res)
 {
-	StatusResult r;
-	obs_queue_task(OBS_TASK_UI, fill_status, &r, true);
+	auto result = std::make_shared<StatusResult>();
+	if (!ui_task_run_sync([result] { fill_status(result.get()); })) {
+		reply_shutting_down(res);
+		return;
+	}
+	const StatusResult &r = *result;
 
 	obs_data_t *d = obs_data_create();
 	obs_data_set_bool(d, "streaming", r.streaming);
@@ -335,8 +394,12 @@ static void h_status(const httplib::Request &, httplib::Response &res)
 
 static void h_scenes(const httplib::Request &, httplib::Response &res)
 {
-	ScenesResult r;
-	obs_queue_task(OBS_TASK_UI, fill_scenes, &r, true);
+	auto result = std::make_shared<ScenesResult>();
+	if (!ui_task_run_sync([result] { fill_scenes(result.get()); })) {
+		reply_shutting_down(res);
+		return;
+	}
+	const ScenesResult &r = *result;
 
 	obs_data_t       *d   = obs_data_create();
 	obs_data_array_t *arr = obs_data_array_create();
@@ -364,102 +427,11 @@ static void h_scene_set(const httplib::Request &req, httplib::Response &res)
 		return;
 	}
 
-	std::string mode = req.get_param_value("mode");
-	if (mode.empty())
-		mode = scene_switch_mode_from_config();
-
-	// wait=false: passiamo i dati su heap, il task li libera (unique_ptr).
-	obs_queue_task(OBS_TASK_UI, do_set_scene,
-		       new SceneReq{std::move(name), std::move(mode)}, false);
+	// mode vuoto = valore di config, risolto sul thread UI.
+	SceneReq sr{std::move(name), req.get_param_value("mode")};
+	ui_task_post([sr] { do_set_scene(sr); });
 	res.set_content("OK", "text/plain");
 }
-
-// =====================================================================
-// Metriche di sistema dell'INTERO PC (non quelle interne di OBS).
-// CPU% e GPU% via PDH (contatori inglesi -> indipendenti dalla lingua di
-// Windows); RAM via GlobalMemoryStatusEx. I contatori "%" PDH richiedono due
-// campioni: una sola query con ~100ms tra i due CollectQueryData.
-// =====================================================================
-struct SystemMetrics {
-	double    cpu_percent   = 0.0;
-	double    gpu_percent   = 0.0;
-	int       ram_percent   = 0;
-	long long ram_used_mb   = 0;
-	long long ram_total_mb  = 0;
-	bool      gpu_available = false;
-};
-
-#ifdef _WIN32
-static SystemMetrics get_system_metrics()
-{
-	SystemMetrics m;
-
-	MEMORYSTATUSEX ms{};
-	ms.dwLength = sizeof(ms);
-	if (GlobalMemoryStatusEx(&ms)) {
-		m.ram_percent  = (int)ms.dwMemoryLoad;
-		m.ram_total_mb = (long long)(ms.ullTotalPhys / (1024ull * 1024ull));
-		m.ram_used_mb  = (long long)((ms.ullTotalPhys - ms.ullAvailPhys) /
-					     (1024ull * 1024ull));
-	}
-
-	PDH_HQUERY query = nullptr;
-	if (PdhOpenQuery(nullptr, 0, &query) != ERROR_SUCCESS)
-		return m;
-
-	PDH_HCOUNTER cpu = nullptr, gpu = nullptr;
-	bool have_cpu = PdhAddEnglishCounterW(
-		query, L"\\Processor(_Total)\\% Processor Time", 0, &cpu) ==
-		ERROR_SUCCESS;
-	bool have_gpu = PdhAddEnglishCounterW(
-		query, L"\\GPU Engine(*engtype_3D)\\Utilization Percentage", 0,
-		&gpu) == ERROR_SUCCESS;
-
-	PdhCollectQueryData(query);
-	Sleep(100);
-	PdhCollectQueryData(query);
-
-	if (have_cpu) {
-		PDH_FMT_COUNTERVALUE v{};
-		if (PdhGetFormattedCounterValue(cpu, PDH_FMT_DOUBLE, nullptr,
-						&v) == ERROR_SUCCESS) {
-			m.cpu_percent = v.doubleValue;
-			if (m.cpu_percent < 0.0) m.cpu_percent = 0.0;
-			if (m.cpu_percent > 100.0) m.cpu_percent = 100.0;
-		}
-	}
-
-	if (have_gpu) {
-		DWORD size = 0, count = 0;
-		PDH_STATUS st = PdhGetFormattedCounterArrayW(
-			gpu, PDH_FMT_DOUBLE, &size, &count, nullptr);
-		if (st == PDH_MORE_DATA && size > 0) {
-			std::vector<BYTE> buf(size);
-			auto *items =
-				reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W *>(
-					buf.data());
-			if (PdhGetFormattedCounterArrayW(gpu, PDH_FMT_DOUBLE,
-							 &size, &count,
-							 items) == ERROR_SUCCESS) {
-				m.gpu_available = true;
-				double total = 0.0;
-				for (DWORD i = 0; i < count; ++i)
-					if (items[i].FmtValue.CStatus ==
-					    PDH_CSTATUS_VALID_DATA)
-						total += items[i].FmtValue.doubleValue;
-				if (total < 0.0) total = 0.0;
-				if (total > 100.0) total = 100.0;
-				m.gpu_percent = total;
-			}
-		}
-	}
-
-	PdhCloseQuery(query);
-	return m;
-}
-#else
-static SystemMetrics get_system_metrics() { return SystemMetrics{}; }
-#endif
 
 static void h_system(const httplib::Request &, httplib::Response &res)
 {

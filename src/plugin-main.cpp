@@ -16,6 +16,7 @@
 #include "httplib.h"
 #include "commands.hpp"
 #include "settings-dialog.hpp"
+#include "ui-task.hpp"
 #include "watchdog.hpp"
 
 #include <QAction>
@@ -62,6 +63,9 @@ static std::string generate_token_hex()
 // Chiamanti: tengono g_mu.
 static void stop_server_locked()
 {
+	// Prima sblocca gli handler HTTP in attesa del thread UI: questa funzione
+	// gira proprio sul thread UI, e il join li aspetterebbe per sempre.
+	ui_tasks_cancel();
 	if (g_svr)
 		g_svr->stop();
 	if (g_svr_thread.joinable())
@@ -82,11 +86,34 @@ static void start_server_locked(int port, std::string token,
 	// passati per valore: riflettono eventuali cambi da dialog.
 	register_http_commands(*g_svr, g_token, g_web_password);
 
-	const int p = g_port;
-	g_svr_thread = std::thread([p] { g_svr->listen(BIND_ADDR, p); });
+#ifndef _WIN32
+	// Il default di httplib su Linux e' SO_REUSEPORT: un secondo OBS aprirebbe
+	// la stessa porta senza errori e i comandi finirebbero a caso all'uno o
+	// all'altro. SO_REUSEADDR permette comunque il riavvio immediato.
+	g_svr->set_socket_options([](socket_t sock) {
+		int on = 1;
+		setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+	});
+#endif
 
-	blog(LOG_INFO, "[web-remote] server riavviato su %s:%d (token len=%zu)",
-	     BIND_ADDR, p, g_token.size());
+	// Bind qui e non nel thread: se la porta e' occupata finisce nel log.
+	if (!g_svr->bind_to_port(BIND_ADDR, g_port)) {
+		blog(LOG_ERROR,
+		     "[web-remote] impossibile aprire %s:%d: porta gia' in uso o "
+		     "non permessa. Comandi remoti non disponibili",
+		     BIND_ADDR, g_port);
+		g_svr.reset();
+		return;
+	}
+
+	ui_tasks_enable();
+	httplib::Server *svr = g_svr.get();
+	g_svr_thread         = std::thread([svr] { svr->listen_after_bind(); });
+	// stop() non ha effetto su un server non ancora in ascolto.
+	svr->wait_until_ready();
+
+	blog(LOG_INFO, "[web-remote] server in ascolto su %s:%d (token len=%zu)",
+	     BIND_ADDR, g_port, g_token.size());
 }
 
 static void restart_server(int new_port, std::string new_token,
@@ -184,13 +211,37 @@ static void open_settings_dialog()
 	watchdog_reconfigure(newWdEnabled, newWdInterval);
 }
 
+// Idempotente. Va chiamata sul thread UI.
+static void shutdown_services()
+{
+	watchdog_stop();
+	std::lock_guard<std::mutex> lk(g_mu);
+	stop_server_locked();
+}
+
 static void on_frontend_event(enum obs_frontend_event ev, void *)
 {
+	// Primo evento di chiusura: scene e frontend API sono ancora validi.
+	// Fermarsi qui, e non in obs_module_unload, evita che un comando remoto
+	// arrivi mentre OBS sta smontando le sorgenti.
+	if (ev == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN ||
+	    ev == OBS_FRONTEND_EVENT_EXIT) {
+		shutdown_services();
+		return;
+	}
+
 	// Inoltra ogni evento al modulo commands (tracking durate stream/record).
 	commands_on_frontend_event((int)ev);
 
 	if (ev != OBS_FRONTEND_EVENT_FINISHED_LOADING)
 		return;
+
+	// Il server parte solo ora: prima gli output di OBS non esistono ancora e
+	// uno /start ricevuto durante il caricamento non sarebbe sicuro.
+	{
+		std::lock_guard<std::mutex> lk(g_mu);
+		start_server_locked(g_port, g_token, g_web_password);
+	}
 
 	// OBS pronto: avvia il watchdog IP-camera (timer + worker). Gira sul
 	// thread UI, come questo callback.
@@ -246,8 +297,9 @@ bool obs_module_load(void)
 
 	{
 		std::lock_guard<std::mutex> lk(g_mu);
-		start_server_locked(port, std::move(token),
-				    std::move(web_password));
+		g_port         = port;
+		g_token        = std::move(token);
+		g_web_password = std::move(web_password);
 	}
 
 	obs_frontend_add_event_callback(on_frontend_event, nullptr);
@@ -257,8 +309,6 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend_event, nullptr);
-	watchdog_stop();
-	std::lock_guard<std::mutex> lk(g_mu);
-	stop_server_locked();
+	shutdown_services();
 	blog(LOG_INFO, "[web-remote] arrestato");
 }

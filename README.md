@@ -9,7 +9,10 @@ Porta, token ed eventuale password della web UI sono configurabili da
 ## Installazione
 
 Richiede **OBS Studio 33 o successivo** (con OBS 32 e precedenti usa la 0.11.1).
-Su Windows scompatta lo zip in `C:\ProgramData\obs-studio\plugins\`, ottenendo la
+
+### Windows
+
+Scompatta lo zip in `C:\ProgramData\obs-studio\plugins\`, ottenendo la
 struttura introdotta da OBS 33:
 
 ```
@@ -20,6 +23,75 @@ obs-web-remote\data\...
 Se aggiorni da una versione precedente, chiudi OBS e cancella la vecchia cartella
 `obs-web-remote\bin`: OBS 33 la considera "Legacy" e non serve più. Porta, token e
 altre impostazioni restano invariati.
+
+### Linux
+
+OBS 33 non supporta più Ubuntu 24.04: il `.deb` ufficiale è solo per la 26.04 e il
+PPA per la 24.04 si ferma a OBS 32. Su **Ubuntu 24.04** serve quindi OBS da
+**Flatpak**; su Ubuntu 26.04 va bene anche il `.deb`/PPA.
+
+| OBS | Pacchetto | Cartella dei plugin |
+|-----|-----------|---------------------|
+| Flatpak (Ubuntu 24.04) | `...-linux-flatpak-x86_64.tar.gz` | `~/.var/app/com.obsproject.Studio/data/obs-studio/plugins/` |
+| `.deb`/PPA (Ubuntu 26.04) | `...-linux-native-x86_64.tar.gz` | `~/.local/share/obs-studio/plugins/` |
+
+I due pacchetti non sono intercambiabili: ognuno è compilato con le librerie del
+proprio OBS.
+
+Installazione su Ubuntu 24.04:
+
+```bash
+sudo apt install flatpak
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install flathub com.obsproject.Studio
+
+# a OBS chiuso
+P=~/.var/app/com.obsproject.Studio/data/obs-studio/plugins
+mkdir -p "$P"
+tar -xzf obs-web-remote-*-linux-flatpak-x86_64.tar.gz -C "$P"
+flatpak run com.obsproject.Studio
+```
+
+Al primo avvio il plugin genera un token nuovo. Per non toccare Home Assistant,
+apri **Tools → OBS WebRemote Settings** e incolla il token usato su Windows. Se il
+firewall è attivo, apri la porta solo per Home Assistant:
+
+```bash
+sudo ufw allow from <IP-di-Home-Assistant> to any port 5002 proto tcp
+```
+
+L'uso della GPU in `/system` è disponibile con schede AMD e NVIDIA; con le Intel
+`gpu_available` è `false`.
+
+## Compilazione
+
+Stesso codice e stesso `CMakeLists.txt` su tutti i sistemi.
+
+**Windows** (Visual Studio 2026): le dipendenze vengono scaricate da CMake.
+
+```powershell
+cmake --preset windows-x64
+cmake --build --preset windows-x64
+powershell -ExecutionPolicy Bypass -File .\pack.ps1
+```
+
+**Linux, per OBS Flatpak**: si compila dentro il sandbox di OBS, non servono altri
+pacchetti di sviluppo.
+
+```bash
+flatpak install flathub "$(flatpak info --show-sdk com.obsproject.Studio)"
+./build-linux.sh flatpak
+```
+
+**Linux, per OBS da `.deb`/PPA** (Ubuntu 26.04):
+
+```bash
+sudo apt install build-essential cmake ninja-build pkg-config \
+  libgles2-mesa-dev libsimde-dev qt6-base-dev qt6-base-private-dev
+./build-linux.sh native
+```
+
+Il pacchetto pronto finisce in `dist/linux-flatpak/` o `dist/linux-native/`.
 
 ## Autenticazione
 
@@ -62,6 +134,7 @@ Base URL: `http://<host>:<porta>` (porta di default **5002**). Negli esempi
 | POST | `/<T>/replay/start` · `/replay/start` | Avvia il replay buffer |
 | POST | `/<T>/replay/stop` · `/replay/stop` | Ferma il replay buffer |
 | POST | `/<T>/replay/save` · `/replay/save` | Salva la clip del replay buffer |
+| GET  | `/<T>/auth/check` · `/auth/check` | Verifica il token: 200 se valido, 403 altrimenti |
 | GET  | `/<T>/status` · `/status` | Stato corrente in JSON (include `version` del plugin) |
 | GET  | `/<T>/scenes` · `/scenes` | Lista scene + scena corrente in JSON |
 | GET  | `/<T>/system` · `/system` | Uso CPU/GPU/RAM del PC in JSON |
@@ -69,6 +142,11 @@ Base URL: `http://<host>:<porta>` (porta di default **5002**). Negli esempi
 
 I comandi che cambiano stato rispondono `OK` (text/plain); i comandi di lettura
 rispondono `application/json`.
+
+Comandi ripetuti: uno `/start` mentre la diretta si sta già connettendo e un
+`/record/stop` mentre la registrazione si sta già chiudendo rispondono `OK` ma non
+fanno nulla. Uno `/stop` inviato **mentre la diretta si sta ancora connettendo** non
+la annulla: va ripetuto quando `/status` riporta `"streaming": true`.
 
 > Questa tabella ha una controparte sempre allineata: `GET /help` (JSON) e la
 > pagina `GET /help.html` sono **auto-generate dalla dispatch table** del plugin.

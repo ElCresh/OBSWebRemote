@@ -44,14 +44,23 @@ target_sources(
     src/commands.hpp
     src/settings-dialog.cpp
     src/settings-dialog.hpp
+    src/system-metrics.hpp
+    src/ui-task.cpp
+    src/ui-task.hpp
     src/watchdog.cpp
     src/watchdog.hpp
 )
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE src)
 
 if(WIN32)
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/system-metrics-win.cpp)
   target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ws2_32)
   target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE _WIN32_WINNT=0x0601 NOMINMAX WIN32_LEAN_AND_MEAN)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/system-metrics-linux.cpp)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_DL_LIBS})
+else()
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/system-metrics-stub.cpp)
 endif()
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
